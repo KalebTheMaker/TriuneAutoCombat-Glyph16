@@ -1,6 +1,10 @@
 # Triune AutoCombat Change Log
 
 
+## 2026-12-13
+
+- Glyph16 release **3.6.1-glyph16.1**. Same code as the 2026-12-12 entry, tagged so the release workflow can pack `TriuneAutocombat-Update.zip` and `TriuneAutocombat-full.zip`.
+
 ## 2026-12-12
 
 - Spell Gems no longer calls an unloaded gestalt class "has no spells". A client that keeps one class in `Me.Book` at a time remembers each class from the last book that belonged to it. A class whose book has not been opened yet still lists that class from the spell database. Warrior, Monk, Rogue, and Berserker stay the melee rows.
