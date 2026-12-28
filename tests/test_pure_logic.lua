@@ -11597,6 +11597,7 @@ do
         { file = 'parcels',         id = 'parcels' },
         { file = 'nmsloot',         id = 'nmsloot' },
         { file = 'gm_commands',     id = 'gm_commands' },
+        { file = 'advloot',         id = 'advloot' },
     }
     for _, sp in ipairs(shipped) do
         local fn = assert(loadfile('TAC/lua/tac/' .. sp.file .. '.lua'))
@@ -11698,7 +11699,7 @@ do
     initPM()
     local pm = rt.pluginManager
     assert_true(pm ~= nil, 'Suite 88: runtime.initPluginManager creates runtime.pluginManager')
-    local expected = { 'auto_aa', 'auto_accept', 'boxnet', 'buffbot', 'buttons', 'chat', 'cursor', 'dps', 'floating_damage', 'gamedb', 'gm_commands', 'hud_boxes', 'hud_cooldowns', 'hud_effects', 'hud_group', 'hud_spellgems', 'hud_unitframes', 'hud_xtarget', 'inventory', 'map', 'nms_looter_handoff', 'nmsloot', 'parcels', 'spellbook', 'update_check' }
+    local expected = { 'advloot', 'auto_aa', 'auto_accept', 'boxnet', 'buffbot', 'buttons', 'chat', 'cursor', 'dps', 'floating_damage', 'gamedb', 'gm_commands', 'hud_boxes', 'hud_cooldowns', 'hud_effects', 'hud_group', 'hud_spellgems', 'hud_unitframes', 'hud_xtarget', 'inventory', 'map', 'nms_looter_handoff', 'nmsloot', 'parcels', 'spellbook', 'update_check' }
     -- Plugins that ship off (defaultEnabled = false): discovered, registered, not started.
     local disabledByDefault = { gm_commands = true, nms_looter_handoff = true }
     for _, id in ipairs(expected) do
@@ -12407,7 +12408,7 @@ do
         assert_eq(pm.getWindow('floating_damage'), nil, 'Suite 89: floating_damage (overlay) declares no window')
         assert_eq(pm.getWindow('auto_accept') and pm.getWindow('auto_accept').flag, 'show_auto_accept', 'Suite 89: auto_accept declares its popout window')
         W.all = pm.windowPlugins(false)
-        assert_eq(#W.all, 23, 'Suite 89: twenty-one shipped plugins own a window, plus the unit frames Target popout and the NMS Loot compact window')
+        assert_eq(#W.all, 24, 'Suite 89: twenty-two shipped plugins own a window, plus the unit frames Target popout and the NMS Loot compact window')
         assert_eq(W.all[1].id, 'spellbook', 'Suite 89: header order starts with the Spellbook (as before)')
         assert_eq(W.all[2].id, 'map', 'Suite 89: Map follows Spellbook in header order')
         assert_eq(W.all[#W.all].id, 'buffbot', 'Suite 89: Buffbot sorts last')
@@ -13296,7 +13297,7 @@ do
     initPM()
     local pm = rt.pluginManager
     S.shipped = #pm.pluginOrder
-    assert_eq(S.shipped, 25, 'Suite 92: all shipped plugins still load under the load-time guards')
+    assert_eq(S.shipped, 26, 'Suite 92: all shipped plugins still load under the load-time guards')
 
     -- Soft plugin dependencies (`uses`): normalised at registration, reverse-listed, state-tracked
     assert_eq(#pm.normalizeUses(nil), 0, 'Suite 92: no uses -> empty list')
@@ -21531,6 +21532,7 @@ do
         isDisciplineSpell = function() return false end, isScribed = function(n) return n == 'Fourth Spell' end,
         mapTLOCategoryToKind = function() return 'other' end }
     env.lookupSpells = loadFunc(src, 'lookupSpells', env)
+    env.normalizeSpellName = loadFunc(src, 'normalizeSpellName', env)
     -- Gestalt clients keep one class book loaded. These helpers are runtime
     -- fields, so this isolated call has to supply them. The scribed check
     -- stays the stub isScribed from this suite.
@@ -21642,6 +21644,136 @@ do
         end } },
     })
     assert_eq(turn('Light Healing', 1), nil, 'no class tabs leaves memorization on the original path')
+end
+
+do
+    print('--- Gestalt class tab: a paladin page does not fill the ranger list ---')
+    local classes = { 'Pal', 'Rng' }
+    local data = {
+        spells = {
+            Pal = { { 'Courage', 1, 1, 'buff' }, { 'Cure Poison', 2, 1, 'heal' } },
+            Rng = { { 'Flame Lick', 1, 0, 'dd' }, { 'Cure Poison', 2, 1, 'heal' } },
+        },
+        ALIAS_CLASS_MAP = {},
+    }
+    local label = 'Rng'
+    local rt = {
+        PURE_MELEE = { War = true, WAR = true },
+        loadedSpellbookClass = function() return label end,
+    }
+    local env = {
+        myClasses = classes, DATA = data, runtime = rt,
+        isScribed = function() return false end,
+        ctrl = { scribed_only = true }, lvlMin = 1, lvlMax = 65,
+        isDisciplineSpell = function() return false end,
+        mapTLOCategoryToKind = function() return 'other' end,
+    }
+    env.lookupSpells = loadFunc(src, 'lookupSpells', env)
+    env.normalizeSpellName = loadFunc(src, 'normalizeSpellName', env)
+    env.cleanSpellName = loadFunc(src, 'cleanSpellName', env)
+    local remember = loadFunc(src, 'rememberClassBooks', env)
+    local scribed = loadFunc(src, 'spellIsScribedForClass', env)
+    local filter = loadFunc(src, 'filteredSpells', env)
+    local function entry(name)
+        return { name = name, norm = env.normalizeSpellName(name) }
+    end
+    local function hasName(lookup, want)
+        for _, row in ipairs(lookup) do
+            if row.name == want then return true end
+        end
+        return false
+    end
+
+    remember({ sig = 'stale-pal', map = { list = { entry('Courage'), entry('Holy Custom') } } })
+    assert_nil(rt.scribedByClass and rt.scribedByClass.Rng, 'ranger tab does not keep a page of paladin spells')
+    assert_nil(rt.scribedByClass and rt.scribedByClass.Pal, 'a page that disagrees with its tab is not stored')
+
+    label = 'Pal'
+    remember({ sig = 'pal-page', map = { list = {
+        entry('Courage'), entry('Holy Custom'), entry('Flame Lick'),
+    } } })
+    assert_eq(scribed('Courage', 'Pal'), true, 'labeled paladin page keeps Courage')
+    assert_eq(scribed('Holy Custom', 'Pal'), true, 'labeled paladin page keeps a custom spell')
+    assert_nil(rt.scribedByClass.Rng, 'ranger has not been captured from the paladin page')
+    rt.getBookSnapshot = function()
+        return { sig = 'pal-page', ownerSig = 'Pal\1pal-page', map = { list = {} } }
+    end
+    rt.rememberClassBooks = remember
+    local _, palLook = filter('Pal')
+    local _, rngLook = filter('Rng')
+    assert_true(hasName(palLook, 'Courage'), 'paladin gem list keeps Courage')
+    assert_true(hasName(palLook, 'Holy Custom'), 'paladin gem list keeps the custom spell')
+    assert_true(not hasName(rngLook, 'Courage'), 'ranger gem list does not show Courage')
+    assert_true(not hasName(rngLook, 'Holy Custom'), 'ranger gem list does not show the paladin custom spell')
+    assert_true(hasName(rngLook, 'Flame Lick'), 'unseen ranger book still lists the ranger database')
+
+    local page = { [1] = 'Courage', [2] = 'Holy Custom', [3] = 'Flame Lick' }
+    local function bookSlot(slot)
+        local nm = page[slot]
+        return setmetatable({ Name = function() return nm end }, { __call = function() return nm end })
+    end
+    local book = assert(loadfile('TAC/lua/tac/spellbook.lua'))()
+    local api = {
+        myClasses = classes, ctrl = { show_spellbook = true }, runtime = rt, ImGui = {},
+        DATA = data, normalizeSpellName = env.normalizeSpellName, cleanSpellName = env.cleanSpellName,
+        mq = { TLO = { Me = {
+            Book = bookSlot,
+            Spell = function() return nil end,
+            Class = { ShortName = function() return 'Pal' end },
+        }, Spell = function() return nil end } },
+    }
+    book.onInit(api)
+    book.getActiveClassSpells('Rng')
+    for _ = 1, 8 do book.onTick() end
+    local rngNames = {}
+    for _, row in ipairs(book.getActiveClassSpells('Rng')) do rngNames[row.name] = true end
+    assert_true(rngNames['Flame Lick'] == true, 'ranger browser lists Flame Lick')
+    assert_true(rngNames['Cure Poison'] == true, 'ranger browser lists Cure Poison')
+    assert_nil(rngNames['Courage'], 'ranger browser does not list Courage from the paladin page')
+    assert_nil(rngNames['Holy Custom'], 'ranger browser does not list a paladin custom spell')
+    book.getActiveClassSpells('Pal')
+    for _ = 1, 4 do book.onTick() end
+    local palNames = {}
+    for _, row in ipairs(book.getActiveClassSpells('Pal')) do palNames[row.name] = true end
+    assert_true(palNames['Courage'] == true, 'paladin browser lists Courage')
+    assert_true(palNames['Holy Custom'] == true, 'paladin browser lists the custom spell from its own page')
+    book.onDestroy()
+
+    local names = { [1] = 'Courage' }
+    local reads = { n = 0 }
+    local snapRt = {}
+    local snapEnv = {
+        runtime = snapRt,
+        normalizeSpellName = env.normalizeSpellName,
+        cleanSpellName = env.cleanSpellName,
+        mq = { TLO = { Me = {
+            Level = function() return 60 end,
+            BookCount = function() return 1 end,
+            Book = function(slot)
+                reads.n = reads.n + 1
+                local nm = names[slot]
+                return { Name = function() return nm end }
+            end,
+        } } },
+    }
+    local snapOf = loadFunc(src, 'getBookSnapshot', snapEnv)
+    local first = snapOf()
+    assert_eq(first.set['Courage'], true, 'book snapshot reads the loaded page')
+    local readsAfterFirst = reads.n
+    first.checkedAt = 0
+    local second = snapOf()
+    assert_eq(second, first, 'unchanged book head keeps the snapshot')
+    assert_eq(reads.n > readsAfterFirst, true, 'the head check does read the book')
+    names[1] = 'Holy Custom'
+    first.checkedAt = 0
+    local third = snapOf()
+    assert_true(third ~= first, 'a new spell in slot 1 drops the cached book')
+    assert_eq(third.set['Holy Custom'], true, 'the rebuilt snapshot has the new spell')
+    assert_nil(third.set['Courage'], 'the rebuilt snapshot drops the previous page')
+    names[1] = nil
+    third.checkedAt = 0
+    local fourth = snapOf()
+    assert_eq(fourth, third, 'an empty read while the page swaps keeps the last book')
 end
 
 do
@@ -22989,6 +23121,99 @@ do
     local raw = pcall(R.groupForegroundScan)
     assert_true(raw == false, 'Suite 122: the unprotected scan is what fails on that build')
     assert_true(src:find("mq.imgui.init('TriuneGroupForeground', runtime.groupForegroundMouse)", 1, true) ~= nil, 'Suite 122: the frame callback is the protected function')
+end
+
+-- Suite 123: Advanced Loot plugin -- Loot.ini rules, the click command, and wiring.
+do
+    print('--- Suite 123: Advanced Loot rules ---')
+    local P = assert(loadfile('TAC/lua/tac/advloot.lua'))()
+    local L = P.logic
+    assert_eq(P.id, 'advloot', 'Suite 123: plugin id')
+    assert_eq(P.window and P.window.flag, 'show_advloot', 'Suite 123: window flag')
+    assert_eq(P.defaultEnabled, true, 'Suite 123: on by default')
+    assert_true(P.hasThread == false, 'Suite 123: no fiber')
+
+    local sample = table.concat({
+        '[Settings]',
+        '|======================================================================|',
+        'Version=2.00',
+        'QuestKeep=10',
+        'SaveBagSlots=2',
+        '[B]',
+        '|======================================================================|',
+        'Bloodstone=Keep',
+        '[S]',
+        '|======================================================================|',
+        'Snake Sac=Keep',
+        '',
+    }, '\n')
+    local parsed = L.parseIni(sample)
+    assert_eq(parsed.items['Bloodstone'], 'Keep', 'Suite 123: Bloodstone is Keep')
+    assert_eq(parsed.items['Snake Sac'], 'Keep', 'Suite 123: Snake Sac is Keep')
+    assert_eq(parsed.settings.QuestKeep, '10', 'Suite 123: QuestKeep is a setting, not an item')
+    assert_eq(parsed.items['Version'], nil, 'Suite 123: Settings keys are not items')
+
+    local gear = L.parseAction('Gear|Classes|WAR|PAL|NumberToLoot|1|')
+    assert_eq(gear.kind, 'Gear', 'Suite 123: Gear kind')
+    assert_eq(gear.count, 1, 'Suite 123: Gear count')
+    assert_eq(gear.classes[1], 'WAR', 'Suite 123: Gear class list')
+    assert_eq(L.parseAction('Quest|10').count, 10, 'Suite 123: Quest count')
+    assert_eq(L.parseAction('Barter|5').count, 5, 'Suite 123: Barter price')
+    assert_eq(L.parseAction('Keep').kind, 'Keep', 'Suite 123: Keep has no count')
+    assert_eq(L.formatEntry('Quest', 4, 'WAR'), 'Quest|4', 'Suite 123: Quest line')
+    assert_eq(L.formatEntry('Gear', 1, 'clr'), 'Gear|Classes|CLR|NumberToLoot|1|', 'Suite 123: Gear line uses this class')
+    assert_eq(L.formatEntry('Sell', 1, 'WAR'), 'Sell', 'Suite 123: Sell is a bare word')
+
+    local room = { held = 0, class = 'WAR', freeSlots = 5, saveSlots = 0 }
+    assert_eq(L.decide(nil, room), 'ask', 'Suite 123: a missing rule waits')
+    assert_eq(L.decide(L.parseAction('Keep'), room), 'loot', 'Suite 123: Keep with space loots')
+    assert_eq(L.decide(L.parseAction('Sell'), { held = 0, class = 'WAR', freeSlots = 0, saveSlots = 0 }), 'leave', 'Suite 123: Sell with no space leaves')
+    assert_eq(L.decide(L.parseAction('Keep'), { held = 2, class = 'WAR', freeSlots = 0, saveSlots = 0 }), 'loot', 'Suite 123: already holding one may stack')
+    assert_eq(L.decide(L.parseAction('Ignore'), room), 'leave', 'Suite 123: Ignore leaves')
+    assert_eq(L.decide(L.parseAction('Quest|10'), { held = 10, class = 'WAR', freeSlots = 5, saveSlots = 0 }), 'leave', 'Suite 123: Quest at the cap leaves')
+    assert_eq(L.decide(L.parseAction('Quest|10'), { held = 9, class = 'WAR', freeSlots = 5, saveSlots = 0 }), 'loot', 'Suite 123: Quest under the cap loots')
+    assert_eq(L.decide(gear, { held = 0, class = 'CLR', freeSlots = 5, saveSlots = 0 }), 'leave', 'Suite 123: Gear for another class leaves')
+    assert_eq(L.decide(gear, room), 'loot', 'Suite 123: Gear for this class loots')
+    assert_eq(L.decide(L.parseAction('Destroy'), { held = 0, class = 'WAR', freeSlots = 0, saveSlots = 0 }), 'leave', 'Suite 123: Destroy with no slot leaves')
+    assert_eq(L.decide(L.parseAction('Nope'), room), 'ask', 'Suite 123: an unknown word waits')
+
+    assert_eq(L.commandFor('personal', 2, 'loot', { master = true, name = 'Evel' }), '/advloot personal 2 loot', 'Suite 123: personal loot')
+    assert_eq(L.commandFor('personal', 2, 'leave', {}), '/advloot personal 2 leave', 'Suite 123: personal leave')
+    assert_eq(L.commandFor('shared', 1, 'loot', { master = true, name = 'Evel' }), '/advloot shared 1 giveto Evel', 'Suite 123: master looter takes the shared stack')
+    assert_eq(L.commandFor('shared', 1, 'leave', { master = true, name = 'Evel' }), '/advloot shared 1 leave', 'Suite 123: master looter leaves it')
+    assert_eq(L.commandFor('shared', 3, 'loot', { master = false, name = 'Kyorl' }), '/advloot shared 3 gd', 'Suite 123: a member greeds')
+    assert_eq(L.commandFor('shared', 3, 'leave', { master = false, name = 'Kyorl' }), '/advloot shared 3 no', 'Suite 123: a member passes')
+    assert_eq(L.commandFor('personal', 0, 'loot', {}), nil, 'Suite 123: row 0 is not a command')
+
+    local autoIni = '[Evel]\r\nlootini=G:\\EQ\\Config\\Loot.ini\r\nUseAutoLoot=1\r\n[Kyorl]\r\nUseAutoLoot=0\r\n'
+    assert_eq(L.lootFilePath(autoIni, 'Evel', 'G:\\EQ\\config'), 'G:\\EQ\\Config\\Loot.ini', 'Suite 123: Evel uses the path in MQ2AutoLoot.ini')
+    assert_eq(L.lootFilePath(autoIni, 'Kyorl', 'G:\\EQ\\config'), 'G:\\EQ\\config\\Loot.ini', 'Suite 123: a character with no path uses config\\Loot.ini')
+    assert_eq(L.useAutoLoot(autoIni, 'Evel'), true, 'Suite 123: UseAutoLoot 1 is on')
+    assert_eq(L.useAutoLoot(autoIni, 'Kyorl'), false, 'Suite 123: UseAutoLoot 0 is off')
+    assert_eq(L.useAutoLoot('[Gurthunk]\r\n', 'Gurthunk'), true, 'Suite 123: a missing UseAutoLoot is on')
+
+    local written = L.setItem(sample, 'Batwing', 'Sell')
+    local again = L.parseIni(written)
+    assert_eq(again.items['Batwing'], 'Sell', 'Suite 123: a new name is added under its letter')
+    assert_eq(again.items['Bloodstone'], 'Keep', 'Suite 123: the existing B entry stays')
+    assert_eq(again.items['Snake Sac'], 'Keep', 'Suite 123: another letter stays')
+    assert_eq(again.settings.QuestKeep, '10', 'Suite 123: Settings stay')
+    local replaced = L.parseIni(L.setItem(written, 'Bloodstone', 'Quest|4'))
+    assert_eq(replaced.items['Bloodstone'], 'Quest|4', 'Suite 123: an existing line is replaced')
+    assert_eq(replaced.items['Batwing'], 'Sell', 'Suite 123: the new line stays beside it')
+    assert_eq(L.sectionFor('Bad=Name'), nil, 'Suite 123: a name with equals is refused')
+
+    local fresh = L.parseIni(L.setItem('', 'Bone Chips', 'Keep'))
+    assert_eq(fresh.items['Bone Chips'], 'Keep', 'Suite 123: an empty file grows one section')
+
+    local psrc = readFile('TAC/lua/tac/advloot.lua')
+    assert_true(psrc:find('mq.delay(', 1, true) == nil, 'Suite 123: the plugin never blocks')
+    assert_true(psrc:find('core.pushTheme()', 1, true) ~= nil, 'Suite 123: the window uses the core theme')
+    assert_true(psrc:find('local function pushTheme', 1, true) == nil, 'Suite 123: no private theme')
+    local t = readFile('TAC/lua/triune.lua')
+    assert_true(t:find("'advloot.lua',", 1, true) ~= nil, 'Suite 123: discover() lists advloot.lua')
+    assert_true(t:find('if c.show_advloot == nil then c.show_advloot = false end', 1, true) ~= nil, 'Suite 123: sanitize seeds show_advloot')
+    assert_true(t:find('show_advloot             = false,', 1, true) ~= nil, 'Suite 123: default loadout has show_advloot')
 end
 
 print(string.format('\n=== Results: %d passed, %d failed ===', pass, fail))

@@ -38,7 +38,7 @@ No new main-chunk locals. The helpers sit on `runtime` because this file is near
 
 ## Port
 
-Apply the same edit in the dev repo's `lua/triune.lua`. No data-file change. The helpers are fields on `runtime` so they do not add main-chunk locals (this file is near Lua 5.1's 200-local limit). The spellbook browser (`lua/tac/spellbook.lua`) still reads the one live book for whichever class tab is selected. This fix is only the Spell Gems picker.
+Apply the same edit in the dev repo's `lua/triune.lua`. No data-file change. The helpers are fields on `runtime` so they do not add main-chunk locals (this file is near Lua 5.1's 200-local limit). The spellbook browser lists each class from the database and from the book remembered for that class. It does not list whichever page is currently loaded.
 
 ## Reapplied
 

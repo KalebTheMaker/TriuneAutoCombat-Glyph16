@@ -427,8 +427,13 @@ end
 --     the level per (class, name) for the session;
 --   * bookScan walks the 720 slots in BOOK_SLOTS_PER_TICK chunks from onTick
 --     and repeats a full pass every BOOK_RESCAN_SEC while the window is open;
---   * listBuild classifies the scribed + database spells for the active class
---     tab in BUILD_SPELLS_PER_TICK chunks, then publishes the sorted list;
+--   * a finished pass is handed to runtime.rememberClassBooks, which files
+--     it under the open spellbook tab. The browser then lists that class's
+--     database, plus custom names remembered for that class. It does not
+--     list another class's loaded page.
+--   * listBuild classifies the database and those custom names for the
+--     active class tab in BUILD_SPELLS_PER_TICK chunks, then publishes the
+--     sorted list;
 --   * getActiveClassSpells(cls) only returns the published list (and asks
 --     for a build when the class tab changed).
 local BOOK_SLOT_MAX = 720
@@ -451,12 +456,9 @@ local bookScan = {
 local listBuild = {
     cls = nil,          -- class the in-progress build is for
     gen = nil,          -- bookScan.gen the build is based on
-    queue = nil,        -- work items { slot=, name= } (scribed) / { row= } (database)
+    queue = nil,        -- work items { custom=, slot= } / { row= } (database)
     cursor = 0,
     out = nil,
-    scribedNorm = nil,
-    dbLookup = nil,
-    dbSpells = nil,
 }
 
 local activeSpellsCache = {}
@@ -479,6 +481,27 @@ local function readBookSlotName(slot)
         end)
     end
     return name
+end
+
+-- File the completed page with the core. The core reads the spellbook tab
+-- label and remembers custom names for that class only. Missing the helper
+-- (tests, or an older core) leaves the database list with nothing scribed.
+local function attributeScannedBook()
+    if not rt or type(rt.rememberClassBooks) ~= 'function' or not core or not core.normalizeSpellName then return end
+    local list, sigParts = {}, {}
+    for slot = 1, BOOK_SLOT_MAX do
+        local name = bookScan.slots[slot]
+        if name then
+            list[#list + 1] = { name = name, norm = core.normalizeSpellName(name) }
+            sigParts[#sigParts + 1] = slot .. '=' .. name
+        end
+    end
+    pcall(rt.rememberClassBooks, { map = { list = list }, sig = table.concat(sigParts, '|') })
+end
+
+local function classBookRecord(cls)
+    local by = rt and rt.scribedByClass
+    return (by and cls and by[cls]) or nil
 end
 
 -- One chunk of the scribed-slot scan. Starts a new pass when none is in
@@ -508,7 +531,16 @@ local function stepBookScan()
         bookScan.work = {}
         bookScan.cursor = 0
         bookScan.completedAt = now
+        local label = nil
+        if rt and type(rt.loadedSpellbookClass) == 'function' then
+            pcall(function() label = rt.loadedSpellbookClass() end)
+        end
+        if label ~= bookScan.ownerLabel then
+            bookScan.ownerLabel = label
+            changed = true
+        end
         if changed then bookScan.gen = bookScan.gen + 1 end
+        attributeScannedBook()
     end
 end
 
@@ -567,50 +599,56 @@ local function startListBuild(cls)
         dbLookup[core.cleanSpellName(dName):lower()] = entry
     end
     local queue = {}
-    for slot = 1, BOOK_SLOT_MAX do
-        local name = bookScan.slots[slot]
-        if name then queue[#queue + 1] = { slot = slot, name = name } end
-    end
     for _, row in ipairs(dbSpells) do
         queue[#queue + 1] = { row = row }
+    end
+    -- Custom names stay on the class that owned the page. Another class's
+    -- loaded book is not queued here, which is what used to put paladin
+    -- spells on the ranger tab.
+    local rec = classBookRecord(cls)
+    if rec and type(rec.names) == 'table' then
+        local slotOf = {}
+        for slot = 1, BOOK_SLOT_MAX do
+            local name = bookScan.slots[slot]
+            if name and not slotOf[name] then slotOf[name] = slot end
+        end
+        local seen = {}
+        for _, name in ipairs(rec.names) do
+            if type(name) == 'string' and name ~= '' then
+                local key = name:lower()
+                local known = dbLookup[core.normalizeSpellName(name)]
+                    or dbLookup[key]
+                    or dbLookup[core.cleanSpellName(name):lower()]
+                if not known and not seen[key] then
+                    seen[key] = true
+                    queue[#queue + 1] = { custom = name, slot = slotOf[name] }
+                end
+            end
+        end
     end
     listBuild.cls = cls
     listBuild.gen = bookScan.gen
     listBuild.queue = queue
     listBuild.cursor = 1
     listBuild.out = {}
-    listBuild.scribedNorm = {}
-    listBuild.dbLookup = dbLookup
-    listBuild.dbSpells = dbSpells
 end
 
-local function buildScribedEntry(item)
-    local name, slot = item.name, item.slot
-    -- The Me.Book(slot) accessor is only needed on a memo miss.
+local function buildCustomEntry(item)
+    local name, slot = item.custom, item.slot
     local sp = nil
-    if spellLevel[listBuild.cls .. '|' .. name] == nil or spellMeta[name] == nil then
+    if slot and (spellLevel[listBuild.cls .. '|' .. name] == nil or spellMeta[name] == nil) then
         sp = mq.TLO.Me.Book(slot)
     end
-    local lvl = memoSpellLevel(sp, name, listBuild.cls)
-    local dbEntry = nil
-    if lvl == 0 then
-        dbEntry = listBuild.dbLookup[core.normalizeSpellName(name)]
-            or listBuild.dbLookup[name:lower()]
-            or listBuild.dbLookup[core.cleanSpellName(name):lower()]
-        if dbEntry then lvl = dbEntry.level end
-    end
-    if lvl <= 0 then return end
-    local kind, bene = classifySpell(sp, name, dbEntry)
-    local scribedNorm = listBuild.scribedNorm
-    scribedNorm[core.normalizeSpellName(name)] = true
-    scribedNorm[name:lower()] = true
-    scribedNorm[core.cleanSpellName(name):lower()] = true
+    local lvl = slot and memoSpellLevel(sp, name, listBuild.cls) or 0
+    if lvl <= 0 then lvl = 1 end
+    local kind, bene = classifySpell(sp, name, nil)
     table.insert(listBuild.out, {
         name = name,
         level = lvl,
         bene = bene,
         kind = kind or 'other',
         scribed = true,
+        bookKnown = true,
         slot = slot
     })
 end
@@ -618,9 +656,10 @@ end
 local function buildDatabaseEntry(item)
     local row = item.row
     local dName, dLvl, dBene, dKind = row[1], row[2], row[3], row[4]
-    local scribedNorm = listBuild.scribedNorm
-    if scribedNorm[core.normalizeSpellName(dName)] or scribedNorm[dName:lower()] or scribedNorm[core.cleanSpellName(dName):lower()] then
-        return
+    local known = classBookRecord(listBuild.cls) ~= nil
+    local scribed = false
+    if known and rt and type(rt.spellIsScribedForClass) == 'function' then
+        scribed = rt.spellIsScribedForClass(dName, listBuild.cls) == true
     end
     local kind = classifySpell(nil, dName, { kind = dKind or 'other', bene = (dBene == 1 or dBene == true) })
     table.insert(listBuild.out, {
@@ -628,7 +667,8 @@ local function buildDatabaseEntry(item)
         level = tonumber(dLvl) or 1,
         bene = (dBene == 1 or dBene == true),
         kind = kind,
-        scribed = false,
+        scribed = scribed,
+        bookKnown = known,
         slot = nil
     })
 end
@@ -654,9 +694,6 @@ local function publishList()
     activeSpellsGen = listBuild.gen
     listBuild.queue = nil
     listBuild.out = nil
-    listBuild.scribedNorm = nil
-    listBuild.dbLookup = nil
-    listBuild.dbSpells = nil
     listBuild.cls = nil
 end
 
@@ -681,8 +718,8 @@ local function stepListBuild()
         local item = q[i]
         if item.row then
             buildDatabaseEntry(item)
-        else
-            buildScribedEntry(item)
+        elseif item.custom then
+            buildCustomEntry(item)
         end
     end
     listBuild.cursor = last + 1
@@ -803,7 +840,10 @@ local function filteredSpells(classSpells, cat, minLvl, maxLvl, scribedOnly, tex
         local passCat = (cat == 'ALL') or (kind == cat)
             or (cat == 'other' and (not kind or kind == '' or not KIND_LABELS[kind]))
         local passLvl = (type(lvl) == 'number' and lvl >= minLvl and lvl <= maxLvl)
-        local passScribed = (not scribedOnly or item.scribed)
+        -- A class whose book has never been loaded still shows its database.
+        -- Hiding that list is what made the other class's open page look like
+        -- this class's spells when Scribed Only is on.
+        local passScribed = (not scribedOnly or item.scribed or item.bookKnown == false)
         local passText = (text == '' or (item.lname or item.name:lower()):find(text, 1, true) ~= nil)
         if passCat and passLvl and passScribed and passText then rows[#rows + 1] = item end
     end
@@ -868,7 +908,9 @@ local function drawSpellRow(item)
     end
 
     ImGui.TableSetColumnIndex(3)
-    if item.scribed then
+    if item.bookKnown == false then
+        ImGui.TextDisabled("[Not loaded]")
+    elseif item.scribed then
         ImGui.TextColored(0.2, 0.9, 0.3, 1.0, "[Scribed]")
     else
         ImGui.TextDisabled("[Unscribed]")
@@ -982,15 +1024,19 @@ local function drawWindow()
         ImGui.SetNextItemWidth(-1)
         state.searchFilter = ImGui.InputText("##SearchFilter", state.searchFilter or '')
 
+        local activeClass = state.casterClasses[state.activeClassTab]
+        if activeClass and not classBookRecord(activeClass) then
+            ImGui.TextDisabled("Open this class in the spell book to mark scribed spells. This list is that class database.")
+        end
+
         local tableFlags = bit.bor(ImGuiTableFlags.Borders, ImGuiTableFlags.RowBg, ImGuiTableFlags.ScrollY)
         if ImGui.BeginTable("SpellTable", 4, tableFlags, 0, 0) then
             ImGui.TableSetupColumn("Level", ImGuiTableColumnFlags.WidthFixed, core.px(45))
             ImGui.TableSetupColumn("Type", ImGuiTableColumnFlags.WidthFixed, core.px(55))
             ImGui.TableSetupColumn("Spell Name", ImGuiTableColumnFlags.WidthStretch)
-            ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, core.px(85))
+            ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, core.px(96))
             ImGui.TableHeadersRow()
 
-            local activeClass = state.casterClasses[state.activeClassTab]
             local classSpells = activeClass and getActiveClassSpells(activeClass) or {}
             if activeClass and #classSpells == 0 and isListPending(activeClass) then
                 ImGui.TableNextRow()

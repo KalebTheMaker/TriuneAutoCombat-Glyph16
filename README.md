@@ -82,6 +82,7 @@ Everything below is built in. Open them from the buttons on the main window's he
 | Buffbot | `/ac buffbot on` | A buff station: players `/tell` you for buffs, it casts them. Off unless you turn it on. |
 | Cursor Manager | `/ac cursorui` | Clears whatever is stuck on your cursor. |
 | Parcels | `/ac parcels` | Tells you when parcels arrive and collects them all at a parcel merchant. |
+| Advanced Loot | `/ac advloot` | Lists the Advanced Loot window. Saved `Loot.ini` rules are applied on their own. A new item name waits until you pick Keep, Sell, or one of the other MQ2AutoLoot actions, which is then written to that file. |
 | GM Commands | `/ac gm` | Reference and runner for the server's `#` GM commands: search every command, fill in its arguments, run it, keep favourites; `/ac gm zone poknowledge` runs one from a hot button. Off unless you turn it on, and only useful with GM status. |
 | Floating damage | Settings -> Plugins | Big animated numbers for crits. |
 | Update Checker | `/ac update` | Tells you when a newer Triune release is out. Nothing is downloaded. |
@@ -138,6 +139,7 @@ Type `/ac help` in game for the full list.
 | `/ac style melee\|ranged\|spell` | Set combat style |
 | `/ac wp add` / `/ac wp clear` | Add a waypoint here / clear the route |
 | `/ac pet attack\|back\|hold on` | Pet commands (any `#petcmd` verb) |
+| `/ac advloot` | Show or hide the Advanced Loot choice window |
 | `/ac net <all\|zone\|group\|Name> <command>` | Run a command on the boxes: an `/ac` command (`/ac net all burn on`) or any slash command as typed (`/ac net group /ac manual`, `/ac net all /camp`) |
 | `/ac scale 1.25` | Make every Triune window bigger (or smaller) |
 | `/ac status` | Print what the bot is doing |

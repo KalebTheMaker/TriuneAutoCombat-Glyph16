@@ -1,6 +1,21 @@
 # Triune AutoCombat Change Log
 
 
+## 2026-12-16
+
+- A multiclass spell list no longer shows another class's open spellbook. Ranger was listing the paladin page because the browser copied `Me.Book` into whichever class was selected, and the gem list could keep that page for 30 seconds after the class tab changed.
+  - The open spellbook tab (`TSC_SBW_Tabs`) owns that page. Custom spells from the page stay on that class. A page that still holds another class's spells is not stored.
+  - Until a class's own book has been opened, that class lists its database spells. Opening the book marks which of those are scribed.
+  - The gem dropdown also lists custom spells remembered for that class.
+
+---
+
+## 2026-12-14
+
+- Added the Advanced Loot plugin (`TAC/lua/tac/advloot.lua`). While it is enabled it pauses MQ2AutoLoot's corpse pulse so new rows stay on the Advanced Loot window. Names already in that character's `Loot.ini` are looted or left with `/advloot`. A name that is not in the file opens the window. Choosing Keep, Sell, Deposit, Barter, Quest, Gear, Ignore, or Destroy writes the same line MQ2AutoLoot uses and sends the click. `/autoloot sell`, `deposit`, and `barter` still work. Destroy is saved and looted. The plugin does not delete the item, and it does not pass a stack to another player.
+
+---
+
 ## 2026-12-13
 
 - Glyph16 release **3.6.1-glyph16.1**. Same code as the 2026-12-12 entry, tagged so the release workflow can pack `TriuneAutocombat-Update.zip` and `TriuneAutocombat-full.zip`.

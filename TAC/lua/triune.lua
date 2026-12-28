@@ -278,6 +278,7 @@ local function sanitizeModeConfig(c)
     if c.show_parcels == nil then c.show_parcels = false end
     if c.show_nmsloot == nil then c.show_nmsloot = false end
     if c.show_gm_commands == nil then c.show_gm_commands = false end
+    if c.show_advloot == nil then c.show_advloot = false end
     if c.cooldown_alpha == nil then c.cooldown_alpha = 0.90 end
     if c.cooldown_locked == nil then c.cooldown_locked = false end
     if c.cooldown_view_mode == nil then c.cooldown_view_mode = 'table' end
@@ -501,6 +502,7 @@ local function defaultCtrl()
         show_parcels             = false,
         show_nmsloot             = false,
         show_gm_commands         = false,
+        show_advloot             = false,
         cooldown_alpha           = 0.90,
         cooldown_locked          = false,
         cooldown_view_mode       = 'table',
@@ -1136,9 +1138,12 @@ end
 -- One shared spellbook snapshot for isScribed() and getSpellbookMap()/
 -- getSpellBookSlot(): a full 720-slot Me.Book scan is expensive, so it is
 -- rebuilt at most every 30 s, or sooner when Me.BookCount or Me.Level
--- changes (a scribe / level-up), checked at most once a second. When a
--- rebuild finds the same book, the old tables are kept so caches keyed on
--- their identity (isScribed's negative cache) survive.
+-- changes (a scribe / level-up), checked at most once a second. A gestalt
+-- class tab can swap every spell and leave BookCount alone, so a change in
+-- slots 1/8/16/32/64 also forces a rebuild. An empty read (the page is
+-- mid-swap) keeps the previous snapshot. When a rebuild finds the same
+-- book, the old tables are kept so caches keyed on their identity
+-- (isScribed's negative cache) survive.
 function runtime.getBookSnapshot()
     local now = os.clock()
     local snap = runtime.bookSnapshot
@@ -1146,15 +1151,8 @@ function runtime.getBookSnapshot()
     local lvl, cnt
     pcall(function() lvl = mq.TLO.Me.Level() end)
     pcall(function() cnt = tonumber(tostring(mq.TLO.Me.BookCount() or '')) end)
-    if snap and (now - (snap.builtAt or 0)) < 30.0 and snap.level == lvl and snap.count == cnt then
-        snap.checkedAt = now
-        return snap
-    end
 
-    local set = {}
-    local map = { exact = {}, norm = {}, list = {} }
-    local sigParts = {}
-    for slot = 1, 720 do
+    local function slotName(slot)
         local bName = nil
         pcall(function() bName = mq.TLO.Me.Book(slot).Name() end)
         if not bName or bName == '' or bName == 'NULL' then
@@ -1163,8 +1161,40 @@ function runtime.getBookSnapshot()
                 if type(res) == 'string' and res ~= '' and res ~= 'NULL' then bName = res end
             end)
         end
-        if bName and bName ~= '' and bName ~= 'NULL' and bName ~= 'nil' then
-            bName = tostring(bName)
+        if not bName or bName == '' or bName == 'NULL' or bName == 'nil' then return nil end
+        return tostring(bName)
+    end
+    local headSlots = { 1, 8, 16, 32, 64 }
+    local function bookHead()
+        local parts = {}
+        for _, n in ipairs(headSlots) do
+            parts[#parts + 1] = slotName(n) or ''
+        end
+        return table.concat(parts, '|')
+    end
+    local function headReady(head)
+        return type(head) == 'string' and head ~= '' and not head:match('^[|]+$')
+    end
+
+    if snap and (now - (snap.builtAt or 0)) < 30.0 and snap.level == lvl and snap.count == cnt then
+        local head = bookHead()
+        if not headReady(head) or head == (snap.head or '') then
+            snap.checkedAt = now
+            return snap
+        end
+    end
+
+    local set = {}
+    local map = { exact = {}, norm = {}, list = {} }
+    local sigParts = {}
+    local headParts = {}
+    local headAt = { [1] = 1, [8] = 2, [16] = 3, [32] = 4, [64] = 5 }
+    for i = 1, #headSlots do headParts[i] = '' end
+    for slot = 1, 720 do
+        local bName = slotName(slot)
+        local at = headAt[slot]
+        if at and bName then headParts[at] = bName end
+        if bName then
             local lowerName = bName:lower()
             local cleaned = cleanSpellName(bName):lower()
             local norm = normalizeSpellName(bName)
@@ -1179,12 +1209,13 @@ function runtime.getBookSnapshot()
             sigParts[#sigParts + 1] = slot .. '=' .. bName
         end
     end
+    local head = table.concat(headParts, '|')
     local sig = table.concat(sigParts, '|')
     if snap and snap.sig == sig then
-        snap.builtAt, snap.checkedAt, snap.level, snap.count = now, now, lvl, cnt
+        snap.builtAt, snap.checkedAt, snap.level, snap.count, snap.head = now, now, lvl, cnt, head
         return snap
     end
-    snap = { set = set, map = map, sig = sig, builtAt = now, checkedAt = now, level = lvl, count = cnt }
+    snap = { set = set, map = map, sig = sig, head = head, builtAt = now, checkedAt = now, level = lvl, count = cnt }
     runtime.bookSnapshot = snap
     return snap
 end
@@ -4540,16 +4571,70 @@ local function lookupSpells(abbr)
     return {}
 end
 
+-- Glyph labels each spellbook page ("Paladin 65", "Ranger 60"). The open
+-- page is the class whose book Me.Book currently holds. Nil when the client
+-- has no TSC_SBW_Tabs (Triune) or the label is not a class.
+runtime.spellbookClassFromLabel = function(text)
+    if not text or text == '' or text == 'NULL' then return nil end
+    local s = tostring(text):lower()
+    s = s:gsub('^%*+%s*%d+%s*%-%s*', '')
+    local long = {
+        { 'shadow knight', 'SK' }, { 'shadowknight', 'SK' },
+        { 'necromancer', 'Nec' }, { 'enchanter', 'Enc' }, { 'magician', 'Mag' },
+        { 'berserker', 'Ber' }, { 'beastlord', 'Bst' }, { 'paladin', 'Pal' },
+        { 'warrior', 'War' }, { 'shaman', 'Shm' }, { 'cleric', 'Clr' },
+        { 'druid', 'Dru' }, { 'wizard', 'Wiz' }, { 'ranger', 'Rng' },
+        { 'monk', 'Mnk' }, { 'rogue', 'Rog' }, { 'bard', 'Brd' },
+    }
+    for _, pair in ipairs(long) do
+        if s:find(pair[1], 1, true) then return pair[2] end
+    end
+    local short = {
+        pal = 'Pal', mnk = 'Mnk', brd = 'Brd', clr = 'Clr', dru = 'Dru',
+        shm = 'Shm', nec = 'Nec', wiz = 'Wiz', mag = 'Mag', enc = 'Enc',
+        sk = 'SK', shd = 'SK', war = 'War', rog = 'Rog', rng = 'Rng',
+        bst = 'Bst', ber = 'Ber',
+    }
+    for token in s:gmatch('[%a]+') do
+        if short[token] then return short[token] end
+    end
+    return nil
+end
+
+runtime.loadedSpellbookClass = function()
+    local text = nil
+    pcall(function()
+        local tabs = mq.TLO.Window('SpellBookWnd').Child('TSC_SBW_Tabs')
+        local count = tonumber(tabs.TabCount())
+        if not count or count < 2 then return end
+        local n = tonumber(tabs.CurrentTabIndex()) or 0
+        if n < 1 then return end
+        text = tabs.Tab(n).Text()
+    end)
+    return runtime.spellbookClassFromLabel(text)
+end
+
 -- Glyph (and other gestalt clients) keep only one class in Me.Book at a time.
 -- The gem picker used to treat "not in the book right now" as "this class has
 -- no spells", so Dru / Shm / Nec took turns showing the melee empty state
 -- while the other books were unloaded. Remember each class from the last
 -- snapshot that actually belonged to it, and until a class has been seen,
 -- list that class from the database instead of calling it spell-less.
+-- The open spellbook tab is the owner when its label is one of our casters.
+-- Name votes are only the fallback (no tab, or an unlabeled page). A page
+-- whose only era spells belong to a different class is not stored: the tab
+-- has moved and the book has not caught up, and filing it would stick the
+-- wrong class on a list the 60% short-read guard would then refuse to replace.
 runtime.rememberClassBooks = function(snap)
     if not snap or not snap.map or not snap.map.list then return end
     if not myClasses or #myClasses == 0 then return end
-    if snap.ownerSig == snap.sig then return end
+    local labeled = nil
+    if type(runtime.loadedSpellbookClass) == 'function' then
+        local okLabel, cls = pcall(runtime.loadedSpellbookClass)
+        if okLabel and type(cls) == 'string' and cls ~= '' then labeled = cls end
+    end
+    local seenKey = (labeled or '') .. '\1' .. tostring(snap.sig or '')
+    if snap.ownerSig == seenKey then return end
 
     local ownerKey = table.concat(myClasses, ',')
     local index = runtime.spellOwnerIndex
@@ -4593,14 +4678,41 @@ runtime.rememberClassBooks = function(snap)
     for cls, n in pairs(uniqueHits) do
         if n >= 1 then present[#present + 1] = cls end
     end
+
+    local function isMeleeClass(cls)
+        return cls and (runtime.PURE_MELEE[cls] or runtime.PURE_MELEE[tostring(cls):upper()]) and true or false
+    end
+    local labeledOk = false
+    if labeled and not isMeleeClass(labeled) then
+        for _, c in ipairs(myClasses) do
+            if c == labeled then
+                labeledOk = true
+                break
+            end
+        end
+    end
+    if labeledOk then
+        local otherHits = 0
+        local ownHits = uniqueHits[labeled] or 0
+        for cls, n in pairs(uniqueHits) do
+            if cls ~= labeled then otherHits = otherHits + n end
+        end
+        if otherHits > 0 and ownHits == 0 then
+            snap.ownerClasses = {}
+            snap.ownerSig = seenKey
+            return
+        end
+        present = { labeled }
+    end
+
     snap.ownerClasses = {}
     for _, cls in ipairs(present) do snap.ownerClasses[cls] = true end
 
     -- No class-unique spell in this book (empty, still loading, or not our
-    -- data). Leave every remembered book alone and try again on the next
-    -- different snapshot.
+    -- data) and no trustworthy tab label. Leave every remembered book alone
+    -- and try again on the next different snapshot.
     if #present == 0 then
-        snap.ownerSig = snap.sig
+        snap.ownerSig = seenKey
         return
     end
 
@@ -4615,26 +4727,27 @@ runtime.rememberClassBooks = function(snap)
 
     runtime.scribedByClass = runtime.scribedByClass or {}
     local changed = false
-    local function commit(cls, set, count)
+    local function commit(cls, set, count, names)
         local prev = runtime.scribedByClass[cls]
         if prev and prev.sig == snap.sig then return end
         -- A short read (book swap mid-scan, or the other class's book) must
         -- not wipe a fuller list we already captured for this class.
         if prev and count < math.floor((prev.count or 0) * 0.6) then return end
-        runtime.scribedByClass[cls] = { set = set, count = count, sig = snap.sig }
+        runtime.scribedByClass[cls] = { set = set, count = count, sig = snap.sig, names = names }
         changed = true
     end
 
     if #present == 1 then
-        local set, count = {}, 0
+        local set, count, names = {}, 0, {}
         for _, entry in ipairs(snap.map.list) do
             addNameKeys(set, entry.name)
             count = count + 1
+            names[#names + 1] = entry.name
         end
-        commit(present[1], set, count)
+        commit(present[1], set, count, names)
     else
         for _, cls in ipairs(present) do
-            local set, count = {}, 0
+            local set, count, names = {}, 0, {}
             for _, entry in ipairs(snap.map.list) do
                 local o = index.owners[entry.norm]
                 if o then
@@ -4642,16 +4755,17 @@ runtime.rememberClassBooks = function(snap)
                         if c == cls then
                             addNameKeys(set, entry.name)
                             count = count + 1
+                            names[#names + 1] = entry.name
                             break
                         end
                     end
                 end
             end
-            commit(cls, set, count)
+            commit(cls, set, count, names)
         end
     end
     if changed then runtime.scribedGen = (runtime.scribedGen or 0) + 1 end
-    snap.ownerSig = snap.sig
+    snap.ownerSig = seenKey
 end
 
 -- True when `nm` should stay in the scribed gem list for `abbr`.
@@ -4734,28 +4848,8 @@ runtime.findSpellAcrossClassBooks = function(spellName, gemSlot)
     end
 
     local function tabClass(text)
-        if not text or text == '' or text == 'NULL' then return nil end
-        local s = tostring(text):lower()
-        s = s:gsub('^%*+%s*%d+%s*%-%s*', '')
-        local long = {
-            { 'shadow knight', 'SK' }, { 'shadowknight', 'SK' },
-            { 'necromancer', 'Nec' }, { 'enchanter', 'Enc' }, { 'magician', 'Mag' },
-            { 'berserker', 'Ber' }, { 'beastlord', 'Bst' }, { 'paladin', 'Pal' },
-            { 'warrior', 'War' }, { 'shaman', 'Shm' }, { 'cleric', 'Clr' },
-            { 'druid', 'Dru' }, { 'wizard', 'Wiz' }, { 'ranger', 'Rng' },
-            { 'monk', 'Mnk' }, { 'rogue', 'Rog' }, { 'bard', 'Brd' },
-        }
-        for _, pair in ipairs(long) do
-            if s:find(pair[1], 1, true) then return pair[2] end
-        end
-        local short = {
-            pal = 'Pal', mnk = 'Mnk', brd = 'Brd', clr = 'Clr', dru = 'Dru',
-            shm = 'Shm', nec = 'Nec', wiz = 'Wiz', mag = 'Mag', enc = 'Enc',
-            sk = 'SK', shd = 'SK', war = 'War', rog = 'Rog', rng = 'Rng',
-            bst = 'Bst', ber = 'Ber',
-        }
-        for token in s:gmatch('[%a]+') do
-            if short[token] then return short[token] end
+        if type(runtime.spellbookClassFromLabel) == 'function' then
+            return runtime.spellbookClassFromLabel(text)
         end
         return nil
     end
@@ -5283,9 +5377,12 @@ local function filteredSpells(abbr)
     end
 
     local names, lookup = {}, {}
+    local inThisDb = {}
     local src = lookupSpells(abbr)
     for _, row in ipairs(src) do
         local nm, lv, bene, dbKind = row[1], row[2], row[3], row[4]
+        local norm = normalizeSpellName(nm)
+        if norm ~= '' then inThisDb[norm] = true end
         if not isDisciplineSpell(abbr, nm) then
             if lv >= lvlMin and lv <= lvlMax and (not scribedOnly or runtime.spellIsScribedForClass(nm, abbr)) then
                 local kind = mapTLOCategoryToKind(nil, nm)
@@ -5294,6 +5391,28 @@ local function filteredSpells(abbr)
                 names[#names + 1] = label and string.format('%s  (L%d) [%s]', nm, lv, label)
                     or string.format('%s  (L%d)', nm, lv)
                 lookup[#names]    = { name = nm, level = lv, bene = (bene == 1), kind = kind }
+            end
+        end
+    end
+
+    -- Custom spells are not in the era database. They belong to the class
+    -- whose book was open when they were read. A name the database lists for
+    -- any class is already handled above and is not added a second time.
+    -- bene is unknown for these rows; missing-buff on self is the safe default.
+    local rec = runtime.scribedByClass and runtime.scribedByClass[abbr]
+    if rec and type(rec.names) == 'table' then
+        local owners = runtime.spellOwnerIndex and runtime.spellOwnerIndex.owners
+        local seen = {}
+        for _, raw in ipairs(rec.names) do
+            if type(raw) == 'string' and raw ~= '' then
+                local key = raw:lower()
+                local norm = normalizeSpellName(raw)
+                if not seen[key] and norm ~= '' and not inThisDb[norm] and not (owners and owners[norm])
+                    and not isDisciplineSpell(abbr, raw) then
+                    seen[key] = true
+                    names[#names + 1] = raw .. '  [Book]'
+                    lookup[#names] = { name = raw, level = 1, bene = true, kind = 'other' }
+                end
             end
         end
     end
@@ -9089,6 +9208,7 @@ function runtime.initPluginManager()
             'nmsloot.lua',
             'nms_looter_handoff.lua',
             'gm_commands.lua',
+            'advloot.lua',
         }
         for _, f in ipairs(known) do
             if not fileSet[f:lower()] then
