@@ -35,7 +35,7 @@ local mq                = require('mq')
 local ImGui             = require('ImGui')
 local scriptDir         = debug.getinfo(1, "S").source:match("@?(.*[/\\])") or "./"
 package.path            = scriptDir .. "?.lua;" .. package.path
-local VERSION           = '3.6.1-glyph16.1'
+local VERSION           = '3.6.1-glyph16.2'
 local open              = true
 -- File-backed diagnostic logger. Hooked into print() right away so every
 -- chat line from here on (core and plugins) is captured in its ring buffer;
@@ -126,7 +126,7 @@ local function getNumGems()
     if n and n >= 8 and n <= 12 then return n end
     return 12
 end
-local lvlMin, lvlMax = 1, 65
+local lvlMin, lvlMax = 1, 125
 
 -- loadout.gems[i] = { cls=, spell=, target=, when=, pct=, priority_before_clickies= }  (or nil)
 -- loadout.aas, loadout.discs, loadout.actions are maps: name -> { cls=, target=, when=, enabled=, pct=, ... }
@@ -7901,7 +7901,7 @@ function runtime.onCharacterChanged()
     loadout = { gems = {}, aas = {}, discs = {}, actions = {}, clickies = {} }
     ctrl = defaultCtrl()
     runtime.pullState = 'IDLE'; runtime.pullTargetId = 0
-    lvlMin, lvlMax = 1, 65
+    lvlMin, lvlMax = 1, 125
     if ALLDATA[myName] then
         runtime.applyEntry(ALLDATA[myName])
         scanKnownDiscs()
@@ -11159,18 +11159,19 @@ function UI.drawGemTabHeader(gemsTable)
 
     ImGui.SameLine(); ImGui.TextDisabled('Lvl:')
     if ImGui.IsItemHovered() then ImGui.SetTooltip('Filter available spells by character level range.') end
-    ImGui.SameLine(); ImGui.SetNextItemWidth(UI.px(29))
+    ImGui.SameLine(); ImGui.SetNextItemWidth(UI.px(44))
     local newLvlMin = ImGui.InputInt('##lmin', lvlMin, 0, 0)
     if newLvlMin < 1 then newLvlMin = 1 end
+    if newLvlMin > 125 then newLvlMin = 125 end
     if ImGui.IsItemHovered() then ImGui.SetTooltip('Minimum spell level.') end
     if newLvlMin ~= lvlMin then lvlMin = newLvlMin; clearFilteredSpellsCache() end
     ImGui.SameLine(); ImGui.TextDisabled('-')
-    ImGui.SameLine(); ImGui.SetNextItemWidth(UI.px(29))
+    ImGui.SameLine(); ImGui.SetNextItemWidth(UI.px(44))
     local playerMaxLvl = (mq.TLO.Me and mq.TLO.Me.Level and (tonumber(mq.TLO.Me.Level()) or 65)) or 65
     if playerMaxLvl < 1 then playerMaxLvl = 65 end
     local newLvlMax = ImGui.InputInt('##lmax', lvlMax, 0, 0)
     if newLvlMax < 1 then newLvlMax = 1 end
-    if newLvlMax > 65 then newLvlMax = 65 end
+    if newLvlMax > 125 then newLvlMax = 125 end
     if ImGui.IsItemHovered() then ImGui.SetTooltip(string.format('Maximum spell level (current character level: %d).', playerMaxLvl)) end
     if newLvlMax ~= lvlMax then lvlMax = newLvlMax; clearFilteredSpellsCache() end
     if lvlMin > lvlMax then lvlMin = lvlMax end

@@ -4,6 +4,13 @@ Short, human-readable notes for each release. The GitHub release page is built
 from the entry that matches the tag (`v3.0` -> `## 3.0`). The full, detailed
 history of every change stays in [CHANGELOG.md](CHANGELOG.md).
 
+## 3.6.1-glyph16.2
+
+Glyph16 build of 3.6.1. Drop-in update for a Glyph16 MacroQuest folder. Triune `main` is unchanged.
+
+- **Spellbook and Spell Gems:** a class no longer lists another class's open spellbook. Ranger was showing the paladin page. Each class keeps its own book, and custom spells from that page stay on that class.
+- **Spell Gems level filter:** the level box accepts 1–125, the same range as the Spellbook browser. It no longer forces the maximum back to 65. A saved loadout keeps the range it already stored. The bundled spell list still ends at level 65.
+
 ## 3.6.1-glyph16.1
 
 Glyph16 build of 3.6.1. Drop-in update for a Glyph16 MacroQuest folder. Triune `main` is unchanged.
