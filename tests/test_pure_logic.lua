@@ -11701,7 +11701,7 @@ do
     assert_true(pm ~= nil, 'Suite 88: runtime.initPluginManager creates runtime.pluginManager')
     local expected = { 'advloot', 'auto_aa', 'auto_accept', 'boxnet', 'buffbot', 'buttons', 'chat', 'cursor', 'dps', 'floating_damage', 'gamedb', 'gm_commands', 'hud_boxes', 'hud_cooldowns', 'hud_effects', 'hud_group', 'hud_spellgems', 'hud_unitframes', 'hud_xtarget', 'inventory', 'map', 'nms_looter_handoff', 'nmsloot', 'parcels', 'spellbook', 'update_check' }
     -- Plugins that ship off (defaultEnabled = false): discovered, registered, not started.
-    local disabledByDefault = { gm_commands = true, nms_looter_handoff = true }
+    local disabledByDefault = { advloot = true, gm_commands = true, nms_looter_handoff = true }
     for _, id in ipairs(expected) do
         local p = pm.plugins[id]
         assert_true(p ~= nil, 'Suite 88: discover() loaded ' .. id)
@@ -12408,7 +12408,7 @@ do
         assert_eq(pm.getWindow('floating_damage'), nil, 'Suite 89: floating_damage (overlay) declares no window')
         assert_eq(pm.getWindow('auto_accept') and pm.getWindow('auto_accept').flag, 'show_auto_accept', 'Suite 89: auto_accept declares its popout window')
         W.all = pm.windowPlugins(false)
-        assert_eq(#W.all, 24, 'Suite 89: twenty-two shipped plugins own a window, plus the unit frames Target popout and the NMS Loot compact window')
+        assert_eq(#W.all, 23, 'Suite 89: twenty-one enabled plugins own a window, plus the unit frames Target popout and the NMS Loot compact window. Advanced Loot is off, so its window is not listed.')
         assert_eq(W.all[1].id, 'spellbook', 'Suite 89: header order starts with the Spellbook (as before)')
         assert_eq(W.all[2].id, 'map', 'Suite 89: Map follows Spellbook in header order')
         assert_eq(W.all[#W.all].id, 'buffbot', 'Suite 89: Buffbot sorts last')
@@ -23130,7 +23130,7 @@ do
     local L = P.logic
     assert_eq(P.id, 'advloot', 'Suite 123: plugin id')
     assert_eq(P.window and P.window.flag, 'show_advloot', 'Suite 123: window flag')
-    assert_eq(P.defaultEnabled, true, 'Suite 123: on by default')
+    assert_eq(P.defaultEnabled, false, 'Suite 123: off by default')
     assert_true(P.hasThread == false, 'Suite 123: no fiber')
 
     local sample = table.concat({

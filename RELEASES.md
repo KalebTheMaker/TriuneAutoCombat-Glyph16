@@ -10,6 +10,7 @@ Glyph16 build of 3.6.1. Drop-in update for a Glyph16 MacroQuest folder. Triune `
 
 - **Spellbook and Spell Gems:** a class no longer lists another class's open spellbook. Ranger was showing the paladin page. Each class keeps its own book, and custom spells from that page stay on that class.
 - **Spell Gems level filter:** the level box accepts 1–125, the same range as the Spellbook browser. It no longer forces the maximum back to 65. A saved loadout keeps the range it already stored. The bundled spell list still ends at level 65.
+- **Advanced Loot:** the plugin is included and off by default. Turn it on under Settings -> Plugins. Corpse looting stays with TAC Loots until you do.
 
 ## 3.6.1-glyph16.1
 

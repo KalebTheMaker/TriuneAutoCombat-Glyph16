@@ -3,7 +3,7 @@
 
 ## 2026-12-28
 
-- Glyph16 release **3.6.1-glyph16.2**. Includes the 2026-12-16 spellbook fix and the level-filter change below. Tag `v3.6.1-glyph16.2` so the release workflow can pack `TriuneAutocombat-Update.zip` and `TriuneAutocombat-full.zip`.
+- Glyph16 release **3.6.1-glyph16.2**. Includes the 2026-12-16 spellbook fix, the level-filter change below, and `TAC/lua/tac/advloot.lua`. The Advanced Loot plugin ships off. Tag `v3.6.1-glyph16.2` so the release workflow can pack `TriuneAutocombat-Update.zip` and `TriuneAutocombat-full.zip`.
 - The Spell Gems level filter now accepts 1–125, the same range as the Spellbook browser slider. The old box forced the maximum back to 65, which was the Project Triune era cap. A saved loadout keeps the range it already stored.
 
 ---
