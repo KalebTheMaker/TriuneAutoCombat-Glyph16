@@ -10806,6 +10806,70 @@ function UI.drawSecondTrigger(entry)
     end
 end
 
+-- Right-click spell picker: reuse TAC's class-aware filtered spell list.
+function UI.drawGemSpellPicker(cls, current)
+    local names, lookup = filteredSpells(cls)
+    local label = current or '-- choose spell --'
+    ImGui.Button(label .. '###gemSpellPicker', UI.px(180), 0)
+    if ImGui.IsItemHovered() then
+        ImGui.SetTooltip('%s\nRight-click to select a spell.', label)
+    end
+    local selected
+    if ImGui.BeginPopupContextItem('##gemSpellMenu') then
+        local cache = runtime.filteredSpellsCache[cls]
+        if not cache.menuGroups then
+            local groups, byCategory = {}, {}
+            for i, spell in ipairs(lookup) do
+                local category, subcategory = '', ''
+                pcall(function()
+                    local sp = mq.TLO.Spell(spell.name)
+                    if sp and sp() then
+                        category = tostring(sp.Category() or '')
+                        subcategory = tostring(sp.Subcategory() or '')
+                    end
+                end)
+                if category == '' or category == 'NULL' or category == '0' or category == 'nil' then
+                    category = ({dd='Direct Damage', dot='Damage over Time', heal='Healing', buff='Buffs', pet_buff='Pet Buffs', pet='Pets', util='Utility', debuff='Debuffs'})[spell.kind] or 'Other'
+                end
+                if subcategory == '' or subcategory == 'NULL' or subcategory == '0' or subcategory == 'nil' then subcategory = 'General' end
+                local group = byCategory[category]
+                if not group then
+                    group = {name=category, children={}, byName={}}
+                    byCategory[category] = group
+                    groups[#groups+1] = group
+                end
+                local sub = group.byName[subcategory]
+                if not sub then
+                    sub = {name=subcategory, spells={}}
+                    group.byName[subcategory] = sub
+                    group.children[#group.children+1] = sub
+                end
+                sub.spells[#sub.spells+1] = {spell=spell, label=names[i], index=i}
+            end
+            local function byName(a,b) return a.name < b.name end
+            table.sort(groups, byName)
+            for _, group in ipairs(groups) do table.sort(group.children, byName) end
+            cache.menuGroups = groups
+        end
+        if #cache.menuGroups == 0 then ImGui.TextDisabled('No spells match current filters.') end
+        for _, group in ipairs(cache.menuGroups) do
+            if ImGui.BeginMenu(group.name) then
+                for _, sub in ipairs(group.children) do
+                    if ImGui.BeginMenu(sub.name) then
+                        for _, item in ipairs(sub.spells) do
+                            if ImGui.MenuItem(item.label .. '##spell' .. item.index) then selected = item.spell end
+                        end
+                        ImGui.EndMenu()
+                    end
+                end
+                ImGui.EndMenu()
+            end
+        end
+        ImGui.EndPopup()
+    end
+    return selected
+end
+
 function UI.drawGemList(gemsTable, idPrefix, isActiveSet, allowBurn)
     if allowBurn == nil then allowBurn = true end
     local maxGems = getNumGems()
@@ -10921,26 +10985,16 @@ function UI.drawGemList(gemsTable, idPrefix, isActiveSet, allowBurn)
                             ImGui.SetTooltip(cls .. ' is a melee class without castable spell gems. Set up disciplines and abilities on the Abilities tab.')
                         end
                     else
-                        local _, lookup = filteredSpells(cls)
-                        local fsc = runtime.filteredSpellsCache[cls]
-                        local spOpts = fsc.opts
-                        local curSi = (g.spell and fsc.indexOf[g.spell]) or 1
-                        ImGui.SameLine(); ImGui.SetNextItemWidth(UI.px(180))
-                        local si = ImGui.Combo('##s', curSi, spOpts)
-                        if ImGui.IsItemHovered() then
-                            ImGui.SetTooltip('Select spell to assign.')
-                        end
-                        if si > 1 then
-                            local lu = lookup[si - 1]
-                            if lu and lu.name ~= g.spell then
-                                g.spell = lu.name
-                                g.target, g.when, g.pct = defaultsForKind(lu.kind, lu.bene)
-                                if cls == 'Brd' then g.keep_singing = not lu.bene end
-                                if ctrl.automem and isActiveSet and (tonumber(g.gem) or 1) <= maxGems then
-                                    runtime.pendingMem[tonumber(g.gem) or 1] = lu.name
-                                end
-                                runtime.saveLoadout(true)
+                        ImGui.SameLine()
+                        local lu = UI.drawGemSpellPicker(cls, g.spell)
+                        if lu and lu.name ~= g.spell then
+                            g.spell = lu.name
+                            g.target, g.when, g.pct = defaultsForKind(lu.kind, lu.bene)
+                            if cls == 'Brd' then g.keep_singing = not lu.bene end
+                            if ctrl.automem and isActiveSet and (tonumber(g.gem) or 1) <= maxGems then
+                                runtime.pendingMem[tonumber(g.gem) or 1] = lu.name
                             end
+                            runtime.saveLoadout(true)
                         end
 
                         -- target
